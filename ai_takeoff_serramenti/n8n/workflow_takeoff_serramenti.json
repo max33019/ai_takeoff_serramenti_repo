@@ -1,0 +1,581 @@
+{
+  "name": "AI Takeoff Serramenti (Template)",
+  "nodes": [
+    {
+      "id": "init-context",
+      "name": "Init Context (plan_id & paths)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        100,
+        300
+      ],
+      "parameters": {
+        "language": "javascript",
+        "jsCode": "// Read filename from binary field 'plan_pdf' if provided\nconst bin = $binary.plan_pdf || null;\nlet filename = $json.filename || $json.pdf_filename;\nif (bin && bin.fileName) {\n  filename = bin.fileName;\n}\nif (!filename) {\n  filename = 'CANTIERE_ABC_P1.pdf';\n}\nconst pdf_path = $json.pdf_path || `/tmp/uploaded/${filename}`;\nconst plan_id = filename.replace(/\\.pdf$/i,'').replace(/\\s+/g,'_');\n\nconst repo_root = $json.repo_root || '/path/ai_takeoff_serramenti';\nconst workdir = $json.workdir || `/tmp/${plan_id}`;\nconst base = $env.UI_LINK_BASE || 'http://YOUR_SERVER_IP:8501';\nconst ui_link = `${base}`;\n\nreturn [{ json: { plan_id, pdf_path, repo_root, workdir, ui_link } }];"
+      }
+    },
+    {
+      "id": "webhook-in",
+      "name": "Upload Planimetria (Webhook)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        200,
+        300
+      ],
+      "parameters": {
+        "path": "upload-planimetria-binary",
+        "options": {
+          "responseData": "JSON"
+        },
+        "httpMethod": "POST",
+        "responseMode": "onReceived",
+        "binaryData": true
+      }
+    },
+    {
+      "id": "pdf2png",
+      "name": "PDF → PNG",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        420,
+        300
+      ],
+      "parameters": {
+        "command": "python",
+        "arguments": "src/pdf_to_png.py {{$json[\"pdf_path\"]}} --outdir {{$json[\"workdir\"]}}/png --dpi 400",
+        "workingDirectory": "{{$json[\"repo_root\"]}}"
+      }
+    },
+    {
+      "id": "detect",
+      "name": "Detection YOLO",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        640,
+        300
+      ],
+      "parameters": {
+        "command": "python",
+        "arguments": "src/detect_floorplan.py {{$json[\"workdir\"]}}/png/page_1.png --weights models/floorplan_yolov8.pt --out {{$json[\"workdir\"]}}/detections.json",
+        "workingDirectory": "{{$json[\"repo_root\"]}}"
+      }
+    },
+    {
+      "id": "ocr",
+      "name": "OCR dimensioni",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        860,
+        300
+      ],
+      "parameters": {
+        "command": "python",
+        "arguments": "src/ocr_dims.py {{$json[\"workdir\"]}}/detections.json {{$json[\"workdir\"]}}/png/page_1.png --out {{$json[\"workdir\"]}}/takeoff_with_labels.json",
+        "workingDirectory": "{{$json[\"repo_root\"]}}"
+      }
+    },
+    {
+      "id": "report",
+      "name": "Genera Report Excel",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        300
+      ],
+      "parameters": {
+        "command": "python",
+        "arguments": "src/build_report.py {{$json[\"workdir\"]}}/takeoff_with_labels.json --excel {{$json[\"workdir\"]}}/report_serramenti.xlsx --tol 5",
+        "workingDirectory": "{{$json[\"repo_root\"]}}"
+      }
+    },
+    {
+      "id": "annotate",
+      "name": "Annota PNG",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        1300,
+        300
+      ],
+      "parameters": {
+        "command": "python",
+        "arguments": "src/annotate_image.py {{$json[\"workdir\"]}}/takeoff_with_labels.json {{$json[\"workdir\"]}}/png/page_1.png --out {{$json[\"workdir\"]}}/annotated.png",
+        "workingDirectory": "{{$json[\"repo_root\"]}}"
+      }
+    },
+    {
+      "id": "gdrive",
+      "name": "Upload su Google Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        300
+      ],
+      "parameters": {
+        "operation": "upload",
+        "filePath": "{{$json[\"workdir\"]}}/report_serramenti.xlsx",
+        "parentId": "CARTELLA_GOOGLE_DRIVE_ID"
+      }
+    },
+    {
+      "id": "notify",
+      "name": "Notifica Operatore (WA)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        1740,
+        300
+      ],
+      "parameters": {
+        "url": "https://graph.facebook.com/v17.0/PHONE_NUMBER_ID/messages",
+        "method": "POST",
+        "authentication": "headerAuth",
+        "options": {},
+        "bodyParametersUi": {
+          "parameter": [
+            {
+              "name": "messaging_product",
+              "value": "whatsapp"
+            },
+            {
+              "name": "to",
+              "value": "NUMERO_OPERATORE"
+            },
+            {
+              "name": "type",
+              "value": "text"
+            },
+            {
+              "name": "text",
+              "value": "Report serramenti pronto. Scarica da Google Drive."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "overlay",
+      "name": "Annota Overlay",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        1300,
+        300
+      ],
+      "parameters": {
+        "command": "python",
+        "arguments": "src/annotate_overlay.py {{$json[\"workdir\"]}}/png/page_1.png {{$json[\"workdir\"]}}/takeoff_with_labels.json --out {{$json[\"workdir\"]}}/overlay.png",
+        "workingDirectory": "{{$json[\"repo_root\"]}}"
+      }
+    },
+    {
+      "id": "upload-drive-excel",
+      "name": "Upload Excel → Google Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 4,
+      "position": [
+        1520,
+        220
+      ],
+      "parameters": {
+        "operation": "upload",
+        "binaryData": false,
+        "fileName": "report_serramenti.xlsx",
+        "fileContent": "={{$json[\"workdir\"] + \"/report_serramenti.xlsx\"}}",
+        "parents": [
+          "GOOGLE_DRIVE_FOLDER_ID"
+        ],
+        "options": {
+          "simplify": true
+        }
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "YOUR_GOOGLE_DRIVE_CRED_ID"
+        }
+      }
+    },
+    {
+      "id": "upload-drive-overlay",
+      "name": "Upload Overlay → Google Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 4,
+      "position": [
+        1520,
+        380
+      ],
+      "parameters": {
+        "operation": "upload",
+        "binaryData": false,
+        "fileName": "overlay.png",
+        "fileContent": "={{$json[\"workdir\"] + \"/overlay.png\"}}",
+        "parents": [
+          "GOOGLE_DRIVE_FOLDER_ID"
+        ],
+        "options": {
+          "simplify": true
+        }
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "YOUR_GOOGLE_DRIVE_CRED_ID"
+        }
+      }
+    },
+    {
+      "id": "append-sheets",
+      "name": "Append su Google Sheets (Riepilogo)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        1740,
+        220
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": "YOUR_SHEET_ID",
+        "sheetName": "Riepilogo",
+        "options": {
+          "valueInputMode": "RAW"
+        },
+        "fields": {
+          "values": [
+            "={{$json[\"plan_id\"]}}",
+            "={{$json[\"workdir\"]}}",
+            "={{$json[\"repo_root\"]}}",
+            "={{$now}}",
+            "={{$json[\"excel_link\"]}}",
+            "={{$json[\"overlay_link\"]}}"
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_SHEETS_CRED_ID"
+        }
+      }
+    },
+    {
+      "id": "notify-whatsapp",
+      "name": "Notifica WhatsApp (Cloud API)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        1960,
+        220
+      ],
+      "parameters": {
+        "url": "https://graph.facebook.com/v20.0/YOUR_PHONE_NUMBER_ID/messages",
+        "method": "POST",
+        "authentication": "predefinedCredentialType",
+        "jsonParameters": true,
+        "options": {},
+        "sendHeaders": true,
+        "headerParametersJson": "{\"Content-Type\":\"application/json\"}",
+        "bodyParametersJson": "{\"messaging_product\": \"whatsapp\", \"to\": \"DESTINATION_PHONE_E164\", \"type\": \"template\", \"template\": {\"name\": \"doc_ready\", \"language\": {\"code\": \"it\"}, \"components\": [{\"type\": \"body\", \"parameters\": [{\"type\": \"text\", \"text\": \"={{$json[\\\"plan_id\\\"]}}\"}, {\"type\": \"text\", \"text\": \"={{$json[\\\"excel_link\\\"]}}\"}, {\"type\": \"text\", \"text\": \"={{$json[\\\"ui_link\\\"]}}\"}]}]}}"
+      },
+      "credentials": {
+        "httpBasicAuth": {},
+        "httpHeaderAuth": {
+          "id": "YOUR_WA_BEARER_TOKEN_CRED_ID"
+        },
+        "oAuth2Api": {},
+        "httpQueryAuth": {},
+        "genericCredentialType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "notify-link-streamlit",
+      "name": "Invia link UI Streamlit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        1960,
+        380
+      ],
+      "parameters": {
+        "url": "https://graph.facebook.com/v20.0/YOUR_PHONE_NUMBER_ID/messages",
+        "method": "POST",
+        "authentication": "predefinedCredentialType",
+        "jsonParameters": true,
+        "options": {},
+        "sendHeaders": true,
+        "headerParametersJson": "{\"Content-Type\":\"application/json\"}",
+        "bodyParametersJson": "{\"messaging_product\": \"whatsapp\", \"to\": \"DESTINATION_PHONE_E164\", \"type\": \"text\", \"text\": {\"preview_url\": true, \"body\": \"Apri UI di revisione: ={{$json[\\\"ui_link\\\"]}}\"}}"
+      },
+      "credentials": {
+        "genericCredentialType": "httpHeaderAuth",
+        "httpHeaderAuth": {
+          "id": "YOUR_WA_BEARER_TOKEN_CRED_ID"
+        }
+      }
+    },
+    {
+      "id": "merge-uploads",
+      "name": "Merge Upload Links",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2,
+      "position": [
+        1740,
+        320
+      ],
+      "parameters": {
+        "mode": "mergeByPosition"
+      }
+    },
+    {
+      "id": "collect-links",
+      "name": "Collect Links",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        1960,
+        320
+      ],
+      "parameters": {
+        "functionCode": "// Input 1: Excel upload, Input 2: Overlay upload\nconst item1 = items[0] && items[0].json ? items[0].json : {};\nconst item2 = items[1] && items[1].json ? items[1].json : {};\nconst excel_link = item1.webViewLink || item1.webContentLink || item1.alternateLink || '';\nconst overlay_link = item2.webViewLink || item2.webContentLink || item2.alternateLink || '';\nconst plan_id = $json.plan_id || 'PLAN_SCONOSCIUTO';\nconst workdir = $json.workdir || '';\nconst repo_root = $json.repo_root || '';\n// Use environment variable UI_LINK_BASE (set in n8n config or env file)\nconst ui_base = process.env.UI_LINK_BASE || 'http://localhost:8501';\nconst ui_link = ui_base;\nreturn [{ json: { plan_id, workdir, repo_root, excel_link, overlay_link, ui_link } }];"
+      }
+    },
+    {
+      "id": "extract-planid",
+      "name": "Extract Plan ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        150
+      ],
+      "parameters": {
+        "language": "javascript",
+        "jsCode": "// Expect input JSON with field pdf_path\n// Derive plan_id from filename without extension\nconst path = $json.pdf_path || \"/tmp/uploaded/plan.pdf\";\nconst fname = path.split('/').pop();\nconst plan_id = fname.replace(/\\.[^.]+$/, \"\");\nreturn [{ json: { plan_id, pdf_path: path, workdir: $json.workdir || \"/tmp/\"+plan_id, repo_root: $json.repo_root || \"/app\" } }];"
+      }
+    },
+    {
+      "id": "write-binary",
+      "name": "Salva PDF su disco",
+      "type": "n8n-nodes-base.writeBinaryFile",
+      "typeVersion": 1,
+      "position": [
+        320,
+        420
+      ],
+      "parameters": {
+        "fileName": "={{$json[\"pdf_path\"]}}",
+        "dataPropertyName": "plan_pdf"
+      }
+    }
+  ],
+  "connections": {
+    "Upload Planimetria (Webhook)": {
+      "main": [
+        [
+          {
+            "node": "Init Context (plan_id & paths)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PDF → PNG": {
+      "main": [
+        [
+          {
+            "node": "Detection YOLO",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detection YOLO": {
+      "main": [
+        [
+          {
+            "node": "OCR dimensioni",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OCR dimensioni": {
+      "main": [
+        [
+          {
+            "node": "Genera Report Excel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Genera Report Excel": {
+      "main": [
+        [
+          {
+            "node": "Annota Overlay",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Annota PNG": {
+      "main": [
+        [
+          {
+            "node": "Upload su Google Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload su Google Drive": {
+      "main": [
+        [
+          {
+            "node": "Notifica Operatore (WA)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Annota Overlay": {
+      "main": [
+        [
+          {
+            "node": "Upload Excel → Google Drive",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Upload Overlay → Google Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload Excel → Google Drive": {
+      "main": [
+        [
+          {
+            "node": "Merge Upload Links",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append su Google Sheets (Riepilogo)": {
+      "main": [
+        [
+          {
+            "node": "Notifica WhatsApp (Cloud API)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Invia link UI Streamlit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload Overlay → Google Drive": {
+      "main": [
+        [
+          {
+            "node": "Merge Upload Links",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Upload Links": {
+      "main": [
+        [
+          {
+            "node": "Collect Links",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Links": {
+      "main": [
+        [
+          {
+            "node": "Append su Google Sheets (Riepilogo)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notifica WhatsApp (Cloud API)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Invia link UI Streamlit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Plan ID": {
+      "main": [
+        [
+          {
+            "node": "PDF → PNG",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Init Context (plan_id & paths)": {
+      "main": [
+        [
+          {
+            "node": "Salva PDF su disco",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Salva PDF su disco": {
+      "main": [
+        [
+          {
+            "node": "PDF → PNG",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "meta": {
+    "placeholders": {
+      "repo_root": "/path/ai_takeoff_serramenti",
+      "workdir": "/tmp/cantiere_XYZ",
+      "pdf_path": "/tmp/uploaded/plan.pdf"
+    },
+    "notes": "Aggiungi nodi per caricare su Google Drive/Sheets e inviare notifiche via WhatsApp Cloud API o Telegram."
+  }
+}

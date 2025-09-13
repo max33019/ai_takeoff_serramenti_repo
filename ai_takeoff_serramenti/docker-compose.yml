@@ -1,0 +1,10 @@
+services:
+  takeoff_ui:
+    build: .
+    container_name: ai-takeoff-serramenti
+    volumes:
+      - ./:/app
+    ports:
+      - "8501:8501"
+    environment:
+      - PYTHONUNBUFFERED=1

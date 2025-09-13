@@ -1,0 +1,30 @@
+[Unit]
+Description=AI Takeoff Serramenti - Streamlit UI
+After=network.target docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=5
+Environment=APP_DIR=/srv/ai_takeoff_serramenti
+Environment=IMAGE_NAME=ai-takeoff-serramenti
+Environment=CONTAINER_NAME=ai-takeoff-serramenti
+Environment=UI_PORT=8501
+Environment=PYTHONUNBUFFERED=1
+# Variabile per link UI (letta dal workflow n8n, ma utile averla documentata qui)
+Environment=UI_LINK_BASE=http://YOUR_SERVER_IP:8501
+
+ExecStartPre=/usr/bin/docker build -t ${IMAGE_NAME}:latest ${APP_DIR}
+ExecStart=/usr/bin/docker run --name ${CONTAINER_NAME} \
+  --network takeoff_net \
+  -p ${UI_PORT}:8501 \
+  -v ${APP_DIR}:/app \
+  -e PYTHONUNBUFFERED=1 \
+  ${IMAGE_NAME}:latest
+
+ExecStop=/usr/bin/docker stop ${CONTAINER_NAME}
+ExecStopPost=/usr/bin/docker rm -f ${CONTAINER_NAME}
+
+[Install]
+WantedBy=multi-user.target

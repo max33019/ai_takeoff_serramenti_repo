@@ -1,0 +1,45 @@
+{
+  "plan_id": "ESEMPIO_P1",
+  "scale": {
+    "type": "unknown"
+  },
+  "image_px": {
+    "width": 4961,
+    "height": 3508
+  },
+  "objects": [
+    {
+      "id": "W-01",
+      "class": "window",
+      "confidence": 0.91,
+      "bbox_px": {
+        "x": 1830,
+        "y": 940,
+        "w": 220,
+        "h": 520
+      },
+      "rotation_deg": 90,
+      "label_text": "1200x1500",
+      "page": 1
+    },
+    {
+      "id": "D-01",
+      "class": "door",
+      "confidence": 0.94,
+      "bbox_px": {
+        "x": 3200,
+        "y": 1120,
+        "w": 100,
+        "h": 210
+      },
+      "rotation_deg": 0,
+      "label_text": "900x2100",
+      "page": 1
+    }
+  ],
+  "scale_bar": {
+    "present": true,
+    "pixel_length": 380,
+    "real_length_mm": 10000
+  }
+}
